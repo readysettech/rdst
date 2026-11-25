@@ -12,10 +12,13 @@
   <a href="https://readyset.io/downloads"><img src="https://img.shields.io/badge/Download_for-macOS-6366f1?style=for-the-badge" alt="Download for macOS"></a>
   <a href="https://readyset.io/downloads"><img src="https://img.shields.io/badge/Download_for-Windows-a855f7?style=for-the-badge" alt="Download for Windows"></a>
   <a href="https://readyset.io/downloads"><img src="https://img.shields.io/badge/Download_for-Linux-14b8a6?style=for-the-badge" alt="Download for Linux"></a>
+  <br>
+  <a href="#run-it-as-a-server"><img src="https://img.shields.io/badge/Run_with-Docker-2496ed?style=for-the-badge" alt="Run with Docker"></a>
+  <a href="#run-it-as-a-server"><img src="https://img.shields.io/badge/Deploy_with-Helm-0f1689?style=for-the-badge" alt="Deploy with Helm"></a>
 </p>
 
 <p align="center">
-  <b>RDST Agent</b> is an always-on agent that catches every slow query on your PostgreSQL or MySQL database and gives you the exact fix. It runs on your machine, connects read-only, and keeps a ranked plan of what to do: the index to add, the index to drop, the setting to change, the query to rewrite.
+  <b>RDST Agent</b> is an always-on agent that catches every slow query on your PostgreSQL or MySQL database and gives you the exact fix. It runs on your machine as a desktop app, or as a server next to your database with Docker or Kubernetes. It connects read-only and keeps a ranked plan of what to do: the index to add, the index to drop, the setting to change, the query to rewrite.
 </p>
 
 <p align="center">
@@ -44,7 +47,7 @@ where one applies.
 
 ## How it works
 
-1. **Install the desktop app** and add a database. Use a read-only user; RDST gives you the SQL to
+1. **[Install the desktop app](https://readyset.io/downloads)**, or [run the server](#run-it-as-a-server), and add a database. Use a read-only user; RDST gives you the SQL to
    create one.
 2. **Turn on RDST Agent.** It starts reading `pg_stat_statements` on PostgreSQL or
    `performance_schema` on MySQL, and your first plan shows up within minutes.
@@ -52,15 +55,82 @@ where one applies.
    each one helped.
 
 RDST never writes to your database. Your monitoring history, reports and settings stay on your
-machine, and passwords live in your operating system's credential store. AI features send SQL
+machine, or on the server's own volume. Passwords live in your operating system's credential
+store, and on a server in a file only RDST can read or in Kubernetes Secrets. AI features send SQL
 text, plans and schema, never the rows in your tables.
 [Read how RDST handles your data](https://readyset.io/docs/readyset-ai/rdst/desktop/privacy).
+
+## Run it as a server
+
+RDST also runs as a server, so it can sit next to a database that only your network or cluster
+can reach and keep monitoring around the clock. Your team opens the same UI in a browser, and
+coding agents connect to it over MCP. The image, `readysettech/rdst`, is built for amd64 and
+arm64.
+
+<p align="center">
+  <img src=".github/assets/server.png" alt="RDST served from a Kubernetes cluster and open in a browser, monitoring a PostgreSQL database" width="100%">
+</p>
+
+### Docker
+
+```bash
+docker run -d --name rdst --hostname rdst --restart unless-stopped \
+  -p 8787:8787 -v rdst-data:/data readysettech/rdst
+```
+
+Check that it's up, and print the access token:
+
+```bash
+curl http://localhost:8787/health                # {"status":"ok"}
+docker exec rdst cat /data/.rdst/access-token
+```
+
+Open <http://localhost:8787> and paste the token.
+
+### Kubernetes
+
+```bash
+helm install rdst oci://registry-1.docker.io/readysettech/rdst-helm -n rdst --create-namespace
+kubectl -n rdst rollout status statefulset/rdst
+```
+
+The chart keeps a random access token in the `rdst-auth` Secret. Print it and open RDST:
+
+```bash
+kubectl -n rdst get secret rdst-auth -o jsonpath='{.data.access-token}' | base64 -d
+kubectl -n rdst port-forward svc/rdst 8787:8787
+```
+
+Open <http://localhost:8787> and paste the token. `kubectl -n rdst logs rdst-0` shows
+`RDST is running in server mode on port 8787.` once it's ready.
+
+For GitOps, list your databases in the chart's values and RDST starts up already connected, with
+each password read from a Kubernetes Secret in RDST's namespace:
+
+```yaml
+targets:
+  - name: shop
+    engine: postgresql            # or mysql
+    host: pg-rw.database.svc.cluster.local
+    port: 5432
+    database: shop
+    user: shop
+    passwordSecret: {name: pg-app, key: password}
+    monitoring: true
+```
+
+The chart also has an ingress and a NetworkPolicy that lets RDST reach only the databases you
+list, and it works with Fleet, Flux and Argo CD. See
+[Install on Kubernetes](https://readyset.io/docs/readyset-ai/rdst/server/install-kubernetes),
+[Install with Docker](https://readyset.io/docs/readyset-ai/rdst/server/install-docker), and the
+[server mode guide](cli/deploy/README.md) for every chart value.
 
 ## What's in this repository
 
 | | |
 | --- | --- |
 | `cli/` | The `rdst` Python CLI, and the HTTP API the UI talks to |
+| `cli/deploy/` | The server's Helm chart and guide; `cli/Dockerfile` builds the image |
 | `web/` | The browser UI, served by `rdst web` and embedded in the desktop app |
 | `desktop/` | The Electron shell that ships the CLI as a local sidecar |
 | `packages/` | The shared design system: `ui-new`, `ui-icons`, `tailwind-base`, `typescript-config` |
