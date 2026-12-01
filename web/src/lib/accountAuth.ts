@@ -42,9 +42,11 @@ function storedCodeVerifier(loginId: string): string | null {
 }
 
 // On desktop the emailed or OAuth link returns to RDST's local server, which finishes the
-// sign-in with this verifier even if this window has reloaded or moved on.
+// sign-in with this verifier even if this window has reloaded or moved on. A hosted
+// sign-in, on a server opened at a hostname, finishes on Readyset's pages and the server
+// collects the result with this verifier.
 async function handOverCodeVerifier(context: AccountLoginResponse) {
-  if (!isDesktopRuntime()) return
+  if (!isDesktopRuntime() && !context.hosted) return
   const verifier = storedCodeVerifier(context.login_id)
   if (verifier)
     await setAccountLoginVerifier(context.login_id, context.state, verifier)
@@ -95,6 +97,29 @@ function clearTemporarySession(loginId: string): void {
   }
 }
 
+// Readyset's "Back to RDST" link lands here after a hosted sign-in, which the server
+// finishes on its own; wait for it rather than exchanging anything in this browser.
+async function waitForHostedSignIn(
+  loginId: string
+): Promise<{ state: string; detail: string }> {
+  const deadline = Date.now() + 60_000
+  let result = await fetchAccountLoginStatus(loginId)
+  while (result.state === 'running' && Date.now() < deadline) {
+    await new Promise((resolve) => window.setTimeout(resolve, 1_000))
+    result = await fetchAccountLoginStatus(loginId)
+  }
+  clearTemporarySession(loginId)
+  if (result.state === 'running') {
+    throw new Error(
+      'Readyset sign-in is still finishing. Try again in a moment.'
+    )
+  }
+  if (result.state !== 'success') {
+    throw new Error(result.detail || 'Readyset sign-in failed')
+  }
+  return result
+}
+
 export async function completeAccountRedirect(
   loginId: string,
   callbackUrl?: string
@@ -106,6 +131,7 @@ export async function completeAccountRedirect(
   const oauthError = params.get('error_description') ?? params.get('error')
   if (oauthError) throw new Error(oauthError)
   const code = params.get('code')
+  if (!code && context.hosted) return waitForHostedSignIn(loginId)
   if (!code) throw new Error('Supabase returned no authorization code')
   const client = authClient(context)
   const { data, error } = await client.auth.exchangeCodeForSession(code)

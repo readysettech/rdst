@@ -195,4 +195,59 @@ describe('RDST account authentication', () => {
     ).rejects.toThrow('This sign-in expired')
     expect(fetchAccountLoginStatus).toHaveBeenCalledWith('login-1')
   })
+  it('hands a hosted sign-in verifier to the server outside the desktop app', async () => {
+    delete window.rdstDesktop
+    signInWithOtp.mockImplementation(async () => {
+      window.localStorage.setItem(
+        'rdst-account-login-1-code-verifier',
+        JSON.stringify('verifier-1')
+      )
+      return { error: null }
+    })
+
+    await sendAccountMagicLink(
+      { ...context, hosted: true },
+      'person@example.com'
+    )
+
+    expect(setAccountLoginVerifier).toHaveBeenCalledWith(
+      'login-1',
+      'state-1',
+      'verifier-1'
+    )
+    window.localStorage.clear()
+  })
+
+  it('keeps a browser sign-in verifier in the browser when not hosted', async () => {
+    delete window.rdstDesktop
+    await sendAccountMagicLink(context, 'person@example.com')
+    expect(setAccountLoginVerifier).not.toHaveBeenCalled()
+  })
+
+  it('waits for the server to finish a hosted sign-in that came back with no code', async () => {
+    vi.mocked(fetchAccountLoginContext).mockResolvedValue({
+      ...context,
+      hosted: true,
+    })
+    vi.mocked(fetchAccountLoginStatus)
+      .mockResolvedValueOnce({ state: 'running', detail: 'Finishing sign-in' })
+      .mockResolvedValueOnce({
+        state: 'success',
+        detail: 'Signed in to Readyset',
+      })
+    window.history.replaceState({}, '', '/account-login?login_id=login-1')
+
+    const result = await completeAccountRedirect('login-1')
+
+    expect(result.state).toBe('success')
+    expect(exchangeCodeForSession).not.toHaveBeenCalled()
+    expect(completeAccountLogin).not.toHaveBeenCalled()
+  })
+
+  it('still needs a code for a sign-in that is not hosted', async () => {
+    window.history.replaceState({}, '', '/account-login?login_id=login-1')
+    await expect(completeAccountRedirect('login-1')).rejects.toThrow(
+      'Supabase returned no authorization code'
+    )
+  })
 })

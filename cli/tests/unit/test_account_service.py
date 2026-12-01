@@ -33,7 +33,7 @@ def test_start_login_keeps_pickup_key_in_rdst(monkeypatch):
 
     result = service.start_login("http://127.0.0.1:9000/account-login")
 
-    assert result == CONTEXT
+    assert result == {**CONTEXT, "hosted": False}
     assert calls == [
         (
             "/account-auth/start",
@@ -331,3 +331,110 @@ def test_account_status_prints_only_the_identity(monkeypatch):
     assert calls == [False]
     assert result.ok is True
     assert result.message == "Signed in as person@example.com."
+
+
+def test_hosted_start_sends_the_server_address_instead_of_a_return_url(monkeypatch):
+    service = AccountService()
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def fake_post(path: str, body: dict[str, object]):
+        calls.append((path, body))
+        return CONTEXT
+
+    monkeypatch.setattr(service, "_post", fake_post)
+    monkeypatch.setattr("features.account.service.secrets.token_urlsafe", lambda _: "pickup")
+
+    result = service.start_login("https://rdst.homelab.lan/account-login", hosted=True)
+
+    assert result["hosted"] is True
+    assert calls == [("/account-auth/start", {
+        "pickup_key_hash": hashlib.sha256(b"pickup").hexdigest(),
+        "hosted": True,
+        "client_url": "https://rdst.homelab.lan/account-login",
+    })]
+
+
+def _hosted_keyservice(service: AccountService, monkeypatch, *, code="allowed-code"):
+    """Keyservice that parks an allowed code once, then the session after /complete."""
+    seen: list[str] = []
+    state = {"completed": False, "code": code}
+
+    def fake_post(path: str, body: dict[str, object]):
+        seen.append(path)
+        if path == "/account-auth/result":
+            if state["completed"]:
+                return {"status": "ready", "tokens": {"access_token": "a"},
+                        "account": {"user_id": "u", "email": "e@example.com"}}
+            if state["code"]:
+                parked, state["code"] = state["code"], ""
+                return {"status": "code", "code": parked}
+            return {"status": "pending"}
+        if path == "/account-auth/complete":
+            state["completed"] = True
+            return {"status": "ready"}
+        return {"status": "acknowledged"}
+
+    def fake_token(url, *, params, json, headers, timeout):
+        assert json == {"auth_code": "allowed-code", "code_verifier": "verifier-1"}
+        response = MagicMock(status_code=200)
+        response.json.return_value = {"access_token": "access", "refresh_token": "refresh"}
+        return response
+
+    monkeypatch.setattr(service, "_post", fake_post)
+    monkeypatch.setattr("features.account.service.requests.post", fake_token)
+    monkeypatch.setattr("features.account.service.account_session.save_session",
+                        lambda tokens, account: None)
+    monkeypatch.setattr("features.account.service.time.sleep", lambda _: None)
+    return seen
+
+
+def test_a_parked_hosted_code_is_finished_here_with_the_verifier(monkeypatch):
+    service = AccountService()
+    _pending_login(service, monkeypatch)
+    service._logins["login-1"]["hosted"] = True
+    service.set_code_verifier("login-1", "state-1", "verifier-1")
+    seen = _hosted_keyservice(service, monkeypatch)
+
+    result = service.login_status("login-1")
+
+    assert result == {"state": "success", "detail": "Signed in to Readyset"}
+    assert "/account-auth/complete" in seen and seen[-1] == "/account-auth/ack"
+    assert service.browser_callback_status("login-1") == {"state": "success"}
+
+
+def test_a_parked_code_without_a_verifier_fails_instead_of_hanging(monkeypatch):
+    service = AccountService()
+    _pending_login(service, monkeypatch)
+    _hosted_keyservice(service, monkeypatch)
+
+    result = service.login_status("login-1")
+
+    assert result["state"] == "failed"
+
+
+def test_watching_a_hosted_login_signs_in_with_nobody_polling(monkeypatch):
+    import threading
+
+    service = AccountService()
+    _pending_login(service, monkeypatch)
+    service._logins["login-1"]["hosted"] = True
+    service.set_code_verifier("login-1", "state-1", "verifier-1")
+    _hosted_keyservice(service, monkeypatch)
+    done = threading.Event()
+
+    service.watch_hosted_login("login-1", on_success=done.set)
+
+    assert done.wait(5)
+    assert service.login_status("login-1")["state"] == "success"
+
+
+def test_only_hosted_logins_are_watched(monkeypatch):
+    service = AccountService()
+    _pending_login(service, monkeypatch)
+    started: list[object] = []
+    monkeypatch.setattr("features.account.service.threading.Thread",
+                        lambda **kw: started.append(kw) or MagicMock())
+
+    service.watch_hosted_login("login-1")
+
+    assert started == []

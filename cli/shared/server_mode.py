@@ -514,25 +514,17 @@ def reclaim_foreign_leases() -> bool:
     return enabled()
 
 
-BROKER_SIGN_IN_LOCALHOST_ONLY = (
-    "Readyset, Supabase and DigitalOcean sign-in on an RDST server finish at "
-    "localhost for now. Open RDST through kubectl port-forward or its published "
-    "Docker port at http://localhost to sign in; everything else works at this "
-    "address."
-)
+def hosted_sign_in(request: Any) -> bool:
+    """True when a sign-in from this browser should finish on Readyset's own pages.
 
-
-def broker_sign_in_refusal(request: Any) -> str | None:
-    """Why a keyservice sign-in can't start from this browser, or None when it can.
-
-    The keyservice returns sign-ins only to localhost, so a server opened at any other
-    host can't finish one.
+    A server opened at any address but localhost can't be sent the browser back, so
+    Readyset shows the person which server asked and this server collects the result.
     """
     if not enabled():
-        return None
+        return False
     origin = public_origin(request)
     host = urlsplit(origin).hostname if origin else None
-    return None if host in ("localhost", "127.0.0.1") else BROKER_SIGN_IN_LOCALHOST_ONLY
+    return host not in ("localhost", "127.0.0.1")
 
 
 def public_origin(request: Any) -> str | None:

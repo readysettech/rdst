@@ -94,6 +94,8 @@ class AccountLoginResponse(BaseModel):
     publishable_key: str
     callback_url: str
     expires_in: int
+    # The browser finishes on Readyset's pages and this server collects the result.
+    hosted: bool = False
 
 
 class AccountLoginVerifierRequest(BaseModel):
@@ -142,10 +144,11 @@ async def start_account_login(
     from shared import server_mode
 
     require_local_request(request)
-    if refusal := server_mode.broker_sign_in_refusal(request):
-        raise HTTPException(status_code=409, detail=refusal)
+    hosted = server_mode.hosted_sign_in(request)
     try:
-        result = await asyncio.to_thread(account_service.start_login, body.return_url)
+        result = await asyncio.to_thread(
+            account_service.start_login, body.return_url, hosted
+        )
     except AccountServiceError as exc:
         status_code = (
             exc.status_code
@@ -172,7 +175,11 @@ async def account_login_context(
 async def set_account_login_verifier(
     request: Request, login_id: str, body: AccountLoginVerifierRequest
 ) -> None:
-    """Hand RDST the sign-in's PKCE verifier, so the emailed link finishes sign-in by itself."""
+    """Hand RDST the sign-in's PKCE verifier, so the emailed link finishes sign-in by itself.
+
+    A hosted sign-in also starts collecting the result here, since the browser finishes
+    on Readyset's pages and never comes back to this server with it.
+    """
     require_local_request(request)
     try:
         account_service.set_code_verifier(login_id, body.state, body.code_verifier)
@@ -180,6 +187,7 @@ async def set_account_login_verifier(
         raise HTTPException(status_code=404, detail="Sign-in attempt not found") from exc
     except AccountServiceError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    account_service.watch_hosted_login(login_id, on_success=_signed_in)
 
 
 @router.get("/account/oauth/callback", response_class=HTMLResponse)

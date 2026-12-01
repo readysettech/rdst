@@ -8,7 +8,7 @@ import logging
 import secrets
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 
 import requests
 
@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT_SECONDS = 15
 LOGIN_TTL_SECONDS = 600
+HOSTED_POLL_SECONDS = 2.0
 
 
 class AccountServiceError(RuntimeError):
@@ -74,17 +75,21 @@ class AccountService:
         for login_id in stale:
             self._logins.pop(login_id, None)
 
-    def start_login(self, return_url: str) -> dict[str, Any]:
+    def start_login(self, return_url: str, hosted: bool = False) -> dict[str, Any]:
+        """Start a Keyservice sign-in that returns the browser to ``return_url``.
+
+        ``hosted`` is for a server opened at a hostname: the browser finishes on
+        Keyservice's pages instead, and this process collects the result itself.
+        """
         pickup_key = secrets.token_urlsafe(32)
-        result = self._post(
-            "/account-auth/start",
-            {
-                "pickup_key_hash": hashlib.sha256(
-                    pickup_key.encode("ascii")
-                ).hexdigest(),
-                "return_url": return_url,
-            },
-        )
+        body: dict[str, Any] = {
+            "pickup_key_hash": hashlib.sha256(pickup_key.encode("ascii")).hexdigest(),
+        }
+        if hosted:
+            body.update(hosted=True, client_url=return_url)
+        else:
+            body["return_url"] = return_url
+        result = self._post("/account-auth/start", body)
         public = {
             "login_id": str(result.get("login_id") or ""),
             "state": str(result.get("state") or ""),
@@ -92,6 +97,7 @@ class AccountService:
             "publishable_key": str(result.get("publishable_key") or ""),
             "callback_url": str(result.get("callback_url") or ""),
             "expires_in": int(result.get("expires_in") or LOGIN_TTL_SECONDS),
+            "hosted": hosted,
         }
         if not all(public[key] for key in (
             "login_id", "state", "auth_url", "publishable_key", "callback_url"
@@ -119,7 +125,7 @@ class AccountService:
                 key: login[key]
                 for key in (
                     "login_id", "state", "auth_url", "publishable_key",
-                    "callback_url", "expires_in"
+                    "callback_url", "expires_in", "hosted"
                 )
             }
 
@@ -277,6 +283,43 @@ class AccountService:
         return self.login_status(login_id)
 
     def login_status(self, login_id: str) -> dict[str, Any]:
+        result = self._collect_result(login_id)
+        if result.pop("finish", False):
+            # A hosted sign-in was allowed: finish it here with this process's verifier.
+            return self.finish_browser_login(login_id) or result
+        return result
+
+    def watch_hosted_login(
+        self, login_id: str, on_success: Callable[[], None] | None = None
+    ) -> None:
+        """Collect a hosted sign-in in the background, whatever the browser does meanwhile.
+
+        The person approves on Keyservice's page, often from the tab that left RDST, so
+        nothing on this server is guaranteed to ask for the result.
+        """
+        with self._lock:
+            login = self._logins.get(login_id)
+            if login is None or not login.get("hosted") or login.get("watching"):
+                return
+            login["watching"] = True
+            deadline = float(login["created_at"]) + LOGIN_TTL_SECONDS
+
+        def watch() -> None:
+            while time.monotonic() < deadline:
+                try:
+                    result = self.login_status(login_id)
+                except KeyError:
+                    return
+                if result["state"] != "running":
+                    if result["state"] == "success" and on_success is not None:
+                        on_success()
+                    return
+                time.sleep(HOSTED_POLL_SECONDS)
+
+        threading.Thread(target=watch, name=f"account-login-{login_id[:8]}",
+                         daemon=True).start()
+
+    def _collect_result(self, login_id: str) -> dict[str, Any]:
         # Serialize result pickup so the browser callback and CLI poller cannot
         # race to consume the same one-time Keyservice response.
         with self._lock:
@@ -326,6 +369,13 @@ class AccountService:
                             pass
                         state, detail = "success", "Signed in to Readyset"
                         self._completed_event.set()
+                elif broker_status == "code" and result.get("code"):
+                    if not login.get("code_verifier"):
+                        state, detail = "failed", "This sign-in can't finish here. Start again."
+                    else:
+                        login["code"] = str(result["code"])
+                        return {"state": "running", "detail": "Finishing sign-in",
+                                "finish": True}
                 elif broker_status == "expired":
                     state, detail = "failed", "This sign-in expired. Start again."
                 else:

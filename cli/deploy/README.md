@@ -72,8 +72,8 @@ connect a database.
 - On a remote VM, reach the UI over SSH with
   `ssh -L 8787:localhost:8787 your-vm` and open `http://localhost:8787`. To
   serve it on a hostname instead, put a TLS proxy (Caddy, nginx) in front and
-  set `-e RDST_PUBLIC_URL=https://rdst.example.com`. Readyset sign-in needs
-  HTTPS on anything that isn't `localhost`.
+  set `-e RDST_PUBLIC_URL=https://rdst.example.com`. Sign-in works at either
+  address (see [Readyset and cloud provider sign-ins](#readyset-and-cloud-provider-sign-ins)).
 
 ## Quick start: Kubernetes (Helm)
 
@@ -100,8 +100,8 @@ helm upgrade rdst oci://registry-1.docker.io/readysettech/rdst-helm -n rdst --re
   --set ingress.tls[0].hosts[0]=rdst.example.com --set ingress.tls[0].secretName=rdst-tls
 ```
 
-- Use HTTPS on the ingress. Readyset sign-in uses browser crypto that only runs
-  on secure pages (HTTPS, or `localhost`). With cert-manager, add the
+- Use HTTPS on the ingress, so the access token and your session don't cross
+  the network in the clear. With cert-manager, add the
   `cert-manager.io/cluster-issuer` annotation under `ingress.annotations`.
 - On ingress-nginx, keep proxy buffering off for live updates:
   `nginx.ingress.kubernetes.io/proxy-buffering: "off"`.
@@ -190,14 +190,34 @@ access token is that proof.
 ## Readyset and cloud provider sign-ins
 
 **Your Readyset account** turns on AI monitoring, deep analysis and Ask,
-exactly as in the desktop app. Readyset's sign-in returns only to `localhost`
-for now, so open RDST through `kubectl port-forward`, a published Docker port
-or an SSH tunnel, then click **Sign in** in the UI. The session is saved on the
-data volume, so you can go back to the ingress hostname afterwards.
+exactly as in the desktop app. Click **Sign in** in the UI wherever you opened
+RDST, and continue with Google or an email link. Readyset's page says you're
+signed in and takes you back, and RDST finishes signing in on its own within a
+few seconds. If your browser reaches the internet from a different public
+address than RDST does, Readyset's page first shows RDST's address and asks
+you to **Allow** it. The session is saved on the data volume, so it carries
+over restarts and upgrades.
 
-**Supabase and DigitalOcean** connect the same way, from RDST opened at
-`localhost`: the provider's consent page returns there, and RDST then lists
-your databases.
+Sign-in works like signing in a TV: the browser finishes on Readyset's pages,
+and RDST collects the result over its own HTTPS connection to
+`keyservice.readyset.io`. Nothing connects back to RDST, so it needs no public
+address, open port or redirect URL, in Docker or Kubernetes, over HTTP or
+HTTPS. RDST opened at `localhost` uses the desktop sign-in instead.
+
+- Opened at `localhost` (published port, port-forward, SSH tunnel): desktop
+  sign-in, no allow step.
+- On your own network (homelab, Docker on a home server): finishes on its
+  own, no allow step.
+- A cloud or private cluster reached over a VPN or ingress: one **Allow** per
+  sign-in, since its outbound address differs from yours.
+- Outbound traffic through a proxy: set `HTTPS_PROXY` in `env`. RDST only
+  needs `keyservice.readyset.io:443`.
+- No outbound access at all: sign-in and hosted AI can't work; monitoring
+  runs without AI.
+
+**Supabase and DigitalOcean** connect the same way from the connect dialog,
+except Readyset's page always asks you to allow RDST's address, since these
+sign-ins can change your cloud databases. RDST then lists your databases.
 
 **AWS** uses a device code: RDST shows a code and a link, and you approve it in
 your browser. On EKS it's simpler to give the pod an IAM role and skip the
@@ -470,7 +490,7 @@ Where those settings live:
 | `could not translate host name` | The host name doesn't resolve from the pod. Use the full Service name, `<service>.<namespace>.svc.cluster.local`. |
 | `Authentication failed for user '<user>'.` | Fix the password in the connection form, or the `RDST_<TARGET>_PASSWORD` variable if you set one. |
 | `pg_stat_statements isn't set up, so there are no query statistics to read.` | Follow the setup fix RDST shows (see [What RDST needs](#what-rdst-needs-on-the-database)). |
-| Readyset sign-in doesn't open or never finishes | Open RDST over HTTPS or on `localhost`. Plain HTTP on another hostname can't run the sign-in. |
+| Readyset sign-in never finishes after **Allow** | RDST collects the sign-in over HTTPS from `keyservice.readyset.io`. Check the pod can reach it, including `networkPolicy.allowHttpsEgress` and any egress firewall. |
 | The pod stays `Pending` with an unbound PersistentVolumeClaim | The cluster has no default StorageClass. Set `persistence.storageClass`. |
 | `401` from the API, or the sign-in page keeps coming back | The token doesn't match. Read it again from the Secret (Helm) or the data volume (Docker). |
 | `421 Misdirected Request` with `auth.mode: none` | Add the hostname to `RDST_WEB_ALLOWED_HOSTS`. |

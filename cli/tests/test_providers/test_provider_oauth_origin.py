@@ -83,7 +83,7 @@ def test_start_route_sends_the_loopback_completion_url(monkeypatch, peer, base_u
     started = []
 
     async def start(provider, *args):
-        started.append((provider, args[-1]))
+        started.append((provider, *args[-2:]))
         return {"login_id": "login-1"}
 
     monkeypatch.setattr(routes, "_start_provider_login", start)
@@ -98,4 +98,4 @@ def test_start_route_sends_the_loopback_completion_url(monkeypatch, peer, base_u
     response = asyncio.run(send())
     assert response.status_code == 200, response.text
     assert started == [("digitalocean",
-                        f"{origin}/api/providers/oauth-return?provider=digitalocean")]
+                        f"{origin}/api/providers/oauth-return?provider=digitalocean", False)]

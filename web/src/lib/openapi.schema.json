@@ -157,6 +157,11 @@
             "title": "Expires In",
             "type": "integer"
           },
+          "hosted": {
+            "default": false,
+            "title": "Hosted",
+            "type": "boolean"
+          },
           "login_id": {
             "title": "Login Id",
             "type": "string"

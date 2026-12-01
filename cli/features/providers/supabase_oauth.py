@@ -135,12 +135,14 @@ def _start_login_direct(base_url: str, client_id: str) -> dict[str, Any]:
     return {"login_id": login_id, "authorize_url": f"{AUTHORIZE_URL}?{query}"}
 
 
-def start_login(base_url: str, return_url: Optional[str] = None) -> dict[str, Any]:
+def start_login(
+    base_url: str, return_url: Optional[str] = None, hosted: bool = False
+) -> dict[str, Any]:
     """Start a sign-in and return the URL the browser must open."""
     config = dev_client_config()
     if config is not None:
         return _start_login_direct(base_url, config[0])
-    return _OAUTH.start_login(return_url)
+    return _OAUTH.start_login(return_url, hosted)
 
 
 def _mark_login(

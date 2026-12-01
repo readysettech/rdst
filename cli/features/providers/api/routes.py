@@ -437,11 +437,8 @@ def _remote_browser_refusal(request: Request, provider: str) -> Optional[JSONRes
     from shared import server_mode
 
     if server_mode.enabled():
-        refusal = server_mode.broker_sign_in_refusal(request)
-        if refusal is None:
-            return None
-        return JSONResponse(status_code=409, content={
-            "code": f"{provider}_oauth_server_host", "detail": refusal})
+        # A server reached at a hostname finishes the sign-in on Keyservice's pages.
+        return None
     origin = request.headers.get("origin", "")
     # The browser's own Origin says where it runs. A Docker port mapping or local proxy
     # makes the TCP peer non-loopback even when the browser is on this machine.
@@ -469,6 +466,18 @@ def _provider_completion_url(request: Request, provider: str) -> str:
     """Where the broker sends the browser once the provider approves: this server's
     oauth-return route, which takes the completion the broker withholds tokens for."""
     return f"{_browser_origin(request)}/api/providers/oauth-return?provider={quote(provider)}"
+
+
+def _provider_login_args(request: Request, provider: str) -> tuple[str, bool]:
+    """The return URL for a broker sign-in, and whether it finishes on Keyservice's pages.
+
+    A hosted sign-in gets no redirect, so its URL is only the page Keyservice links back to.
+    """
+    from shared import server_mode
+
+    if server_mode.hosted_sign_in(request):
+        return _provider_return_url(request, provider), True
+    return _provider_completion_url(request, provider), False
 
 
 @router.get("/oauth-return", response_class=HTMLResponse)
@@ -544,9 +553,7 @@ async def start_fleet_supabase_login(request: Request):
 
     # The redirect URI must match the port this server is actually serving on.
     return await _start_provider_login(
-        "supabase",
-        str(request.base_url),
-        _provider_completion_url(request, "supabase"),
+        "supabase", str(request.base_url), *_provider_login_args(request, "supabase")
     )
 
 
@@ -684,7 +691,7 @@ async def start_fleet_digitalocean_login(request: Request):
         return refusal
 
     return await _start_provider_login(
-        "digitalocean", _provider_completion_url(request, "digitalocean")
+        "digitalocean", *_provider_login_args(request, "digitalocean")
     )
 
 

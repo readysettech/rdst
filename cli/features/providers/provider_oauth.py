@@ -169,16 +169,20 @@ class ProviderOAuth:
             else:
                 self.report(login_id, "failed", False, error_class)
 
-    def start_login(self, return_url: Optional[str] = None) -> dict[str, Any]:
+    def start_login(self, return_url: Optional[str] = None, hosted: bool = False) -> dict[str, Any]:
         """Ask the keyservice to own the OAuth exchange for this sign-in.
 
         ``return_url`` should reach ``complete_login`` on this server, which is
-        how the broker's completion value gets here.
+        how the broker's completion value gets here. A ``hosted`` sign-in, from a server
+        opened at a hostname, finishes on Keyservice's pages instead: ``return_url`` is
+        then only shown and linked there, and polling alone collects the tokens.
         """
         pickup_key = secrets.token_urlsafe(32)
         pickup_key_hash = hashlib.sha256(pickup_key.encode("ascii")).hexdigest()
-        payload = {"pickup_key_hash": pickup_key_hash}
-        if return_url:
+        payload: dict[str, Any] = {"pickup_key_hash": pickup_key_hash}
+        if hosted:
+            payload.update(hosted=True, client_url=return_url)
+        elif return_url:
             payload["return_url"] = return_url
         body = self.broker_post("start", payload)
 

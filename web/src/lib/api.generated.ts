@@ -4643,6 +4643,11 @@ export interface components {
             callback_url: string;
             /** Expires In */
             expires_in: number;
+            /**
+             * Hosted
+             * @default false
+             */
+            hosted?: boolean;
             /** Login Id */
             login_id: string;
             /** Publishable Key */

@@ -55,9 +55,9 @@ def reset_runtime_state() -> None:
     status_cache(BROKER_PROVIDER).clear()
 
 
-def start_login(return_url: Optional[str] = None) -> dict[str, Any]:
+def start_login(return_url: Optional[str] = None, hosted: bool = False) -> dict[str, Any]:
     """Start a sign-in and return the URL the browser must open."""
-    return _OAUTH.start_login(return_url)
+    return _OAUTH.start_login(return_url, hosted)
 
 
 def get_login_status(login_id: str) -> dict[str, Any]:

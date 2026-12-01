@@ -258,11 +258,28 @@ def test_provider_oauth_returns_to_the_public_address():
         "https://rdst.home.example/configure?connected=supabase")
 
 
-@pytest.mark.parametrize("origin, refused", [
+def test_provider_sign_in_at_a_hostname_finishes_on_keyservice_pages():
+    from features.providers.api.routes import _provider_login_args, _remote_browser_refusal
+
+    class _Req:
+        headers = {"host": "rdst-0:8787", "x-forwarded-proto": "https",
+                   "x-forwarded-host": "rdst.home.example", "origin": ""}
+
+        class url:  # noqa: N801 - mirrors starlette's attribute
+            scheme = "http"
+
+        base_url = "http://rdst-0:8787/"
+
+    assert _remote_browser_refusal(_Req(), "digitalocean") is None
+    assert _provider_login_args(_Req(), "digitalocean") == (
+        "https://rdst.home.example/configure?connected=digitalocean", True)
+
+
+@pytest.mark.parametrize("origin, hosted", [
     ("http://localhost:8787", False), ("http://127.0.0.1:18787", False),
     ("https://rdst.home.example", True), ("http://10.0.0.5:8787", True),
 ])
-def test_keyservice_sign_ins_start_only_from_localhost(origin, refused):
+def test_sign_ins_away_from_localhost_finish_on_keyservice_pages(origin, hosted):
     from urllib.parse import urlsplit
 
     parts = urlsplit(origin)
@@ -273,10 +290,7 @@ def test_keyservice_sign_ins_start_only_from_localhost(origin, refused):
         class url:  # noqa: N801 - mirrors starlette's attribute
             scheme = parts.scheme
 
-    refusal = server_mode.broker_sign_in_refusal(_Req())
-    assert (refusal == server_mode.BROKER_SIGN_IN_LOCALHOST_ONLY) is refused
-    if not refused:
-        assert refusal is None
+    assert server_mode.hosted_sign_in(_Req()) is hosted
 
 
 def _docker_on_path(monkeypatch):
